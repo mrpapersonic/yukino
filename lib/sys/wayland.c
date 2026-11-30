@@ -25,6 +25,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define WAYLAND_SCALE_DENOMINATOR (120)
+
 struct display_r {
 	struct wl_output *output;
 	struct zxdg_output_v1 *xdg_output;
@@ -179,7 +181,7 @@ yukino_result_t yukino_wayland_display_resolution(
 	struct display_data dd;
 	int32_t minx, miny, maxx, maxy;
 	size_t i;
-	double scale;
+	int32_t scale;
 
 	memset(&dd, 0, sizeof(dd));
 
@@ -208,7 +210,10 @@ yukino_result_t yukino_wayland_display_resolution(
 
 	minx = miny = maxx = maxy = 0;
 
-	scale = 0.0;
+	/* Calculate the scale value where `scale` is the numerator for WAYLAND_SCALE_DENOMINATOR
+	 * We round to the nearest in hopes of removing any possible rounding errors, e.g.
+	 * 1366*1.25 = 1707.5 which gets rounded to 1708. */
+	scale = 0;
 	for (i = 0; i < dd.monitors_size; i++) {
 		struct display_r *m = dd.monitors[i];
 		double s;
@@ -216,9 +221,7 @@ yukino_result_t yukino_wayland_display_resolution(
 		if (!m->has_logical_size)
 			continue;
 
-		/* Round to nearest quarter. This sucks but it makes
-		 * rounding errors (e.g. 1366 * 1.25) a bit less painful */
-		s = round((double)m->pixel.w / m->logical.w * 4) / 4;
+		s = (int64_t)(m->pixel.w * WAYLAND_SCALE_DENOMINATOR + (WAYLAND_SCALE_DENOMINATOR / 2)) / m->logical.w;
 		if (scale < s)
 			scale = s;
 	}
@@ -227,10 +230,10 @@ yukino_result_t yukino_wayland_display_resolution(
 		struct display_r *m = dd.monitors[i];
 		int32_t x, y, w, h;
 
-		x = m->logical.x * scale;
-		y = m->logical.y * scale;
-		w = m->logical.w * scale;
-		h = m->logical.h * scale;
+		x = m->logical.x * scale / WAYLAND_SCALE_DENOMINATOR;
+		y = m->logical.y * scale / WAYLAND_SCALE_DENOMINATOR;
+		w = m->logical.w * scale / WAYLAND_SCALE_DENOMINATOR;
+		h = m->logical.h * scale / WAYLAND_SCALE_DENOMINATOR;
 
 		if (x < minx)
 			minx = x;
