@@ -36,6 +36,7 @@
 
 #ifdef YUKINO_FOUNDATION
 void mac_set_window_always_on_top(SDL_Window *win);
+int mac_copy_png(const void *data, size_t len);
 #endif
 
 /* ------------------------------------------------------------------------ */
@@ -306,7 +307,6 @@ static int get_desktop_res(SDL_Rect *prect, int *rrn, int *rrd)
 	SDL_DisplayID disp_biggest = 0;
 	int i, r, disp_biggest_set = 0;
 	int32_t x0, x1, y0, y1;
-	float s = 1.5;
 	float rr = 0.0f;
 
 	disp = SDL_GetDisplays(&r);
@@ -434,7 +434,15 @@ static void clipboard_do(struct clipboard_copy_data *cc)
 	SDL_Init(SDL_INIT_VIDEO);
 
 	mime = CLIPBOARD_COPY_MIME(cc);
-	SDL_SetClipboardData(clipboard_data_cb, clipboard_cleanup_cb, cc, &mime, 1);
+#ifdef YUKINO_FOUNDATION
+	/* Hack */
+	if (!SDL_strcmp(SDL_GetCurrentVideoDriver(), "cocoa") && !SDL_strcmp(mime, "image/png")) {
+		mac_copy_png(cc->data, cc->len);
+	} else
+#endif
+	{
+		SDL_SetClipboardData(clipboard_data_cb, clipboard_cleanup_cb, cc, &mime, 1);
+	}
 
 	/* Only block if we actually own the clipboard.
 	 * This is only the case on X11 and Wayland. */
@@ -465,7 +473,7 @@ int clipboard_copy(const void *data, size_t len, const char *mime)
 	memcpy(cc->data, data, len);
 	memcpy(cc->data + len, mime, mime_len);
 
-#ifdef HAVE_FORK
+#if defined(HAVE_FORK) && !defined(YUKINO_FOUNDATION) /* hack */
 	switch (fork()) {
 	case -1:
 		/* If fork() failed, just block */
@@ -701,7 +709,6 @@ int main(int argc, char *argv[])
 			SDL_GetMouseState(&mx, &my);
 
 			if (windows_query_at_point(mx, my, &w) == YUKINO_RESULT_OK) {
-				printf("%d, %d, %d, %d\n", w.x, w.y, w.w, w.h);
 				pixels_to_points(&sel, &w, 1.0);
 				SCALE_FROM_WINDOW(sel.x, sel.y, &sel.x, &sel.y);
 				SCALE_FROM_WINDOW(sel.w, sel.h, &sel.w, &sel.h);
@@ -719,8 +726,6 @@ int main(int argc, char *argv[])
 		rendsel.y = sel.y * scale_to_render;
 		rendsel.w = sel.w * scale_to_render;
 		rendsel.h = sel.h * scale_to_render;
-
-		printf("%f, %f, %f, %f\n", rendsel.x, rendsel.y, rendsel.w, rendsel.h);
 
 		/* now we begin our blitting journey */
 		SDL_RenderClear(ren);

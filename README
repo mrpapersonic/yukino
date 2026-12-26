@@ -19,8 +19,13 @@ levels of stability and correctness:
 * Windows. Works fairly well, even in a mixed-DPI setup, due to how
   high DPI works from the API level.
 
-* MacOS. Likely does not work on Retina screens, as I do not have a Mac
-  to test with at the moment.
+* MacOS. Works fine even with Retina screens. On newer versions, you have
+  to disable the "Displays have separate Spaces" option that is toggled on
+  by default. Sorry, it's not my fault Apple is dumb. Additionally,
+  during the crop selection some displays may look oddly scaled; this is
+  a consequence of how Mac does high DPI, and would only be fixable with
+  multiple windows across many monitors rather than one window across all
+  of them, which comes with other implications. There's no winning.
 
 * Haiku. Only tested in a VM, will likely break if and when they add
   multi-monitor support.

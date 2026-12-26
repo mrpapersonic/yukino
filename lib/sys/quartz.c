@@ -20,10 +20,22 @@
 
 #include <limits.h>
 #include <stdlib.h>
+#include <dlfcn.h>
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 
+/* !!! FIXME: add ScreenCaptureKit codepath.
+ *
+ * I will procrastinate on this for as long as I can. */
+typedef CGImageRef (*CGWindowListCreateImageSpec)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
+
+/* Define data specific to this connection */
+struct yukino_connection_data {
+	void *coregraphics;
+	CGWindowListCreateImageSpec CGWindowListCreateImagePtr;
+};
+#define YUKINO_CONNECTION_DATA 1
 #include "../yukino_c.h"
 
 static yukino_result_t quartz_cgerror_to_yukino(CGError err)
@@ -53,12 +65,14 @@ static yukino_result_t quartz_cgerror_to_yukino(CGError err)
 
 static yukino_result_t yukino_quartz_disconnect(yukino_connection_t *conn)
 {
+	if (conn->conn_data.coregraphics)
+		dlclose(conn->conn_data.coregraphics);
 	free(conn);
 	return YUKINO_RESULT_OK;
 }
 
-static yukino_result_t yukino_quartz_display_resolution(
-	yukino_connection_t *conn, uint32_t *w, uint32_t *h)
+static yukino_result_t quartz_desktop_rect(
+	yukino_connection_t *conn, yukino_rect_t *pr)
 {
 	/* Ughhhghghh */
 	CGError err;
@@ -108,11 +122,27 @@ static yukino_result_t yukino_quartz_display_resolution(
 			y1 = (r.origin.y + r.size.height);
 	}
 
-	/* Hope it works */
-	*w = x1 - x0;
-	*h = y1 - y0;
+	pr->x = x0;
+	pr->y = y0;
+	pr->w = x1 - x0;
+	pr->h = y1 - y0;
 
 	free(disp);
+
+	return YUKINO_RESULT_OK;
+}
+
+static yukino_result_t yukino_quartz_display_resolution(
+	yukino_connection_t *conn, uint32_t *w, uint32_t *h)
+{
+	yukino_rect_t rect;
+	yukino_result_t r;
+
+	if ((r = quartz_desktop_rect(conn, &rect)) < 0)
+		return r;
+
+	*w = rect.w;
+	*h = rect.h;
 
 	return YUKINO_RESULT_OK;
 }
@@ -213,10 +243,16 @@ across the whole screen. Thank you Apple.
 
 /* Annoying
  * This also receives the w,h in case imaging it fails for whatever reason */
-static yukino_result_t quartz_window_position(yukino_window_t win, yukino_rect_t *pr)
+static yukino_result_t quartz_window_position(yukino_connection_t *conn,
+	yukino_window_t win, yukino_rect_t *pr)
 {
 	CFArrayRef arr;
 	CFIndex i, cnt;
+	yukino_rect_t desktop;
+	yukino_result_t r;
+
+	if ((r = quartz_desktop_rect(conn, &desktop)) < 0)
+		return r;
 
 	arr = CGWindowListCopyWindowInfo(kCGWindowListExcludeDesktopElements | kCGWindowListOptionIncludingWindow | kCGWindowListOptionOnScreenOnly, win);
 	if (!arr)
@@ -263,8 +299,9 @@ static yukino_result_t quartz_window_position(yukino_window_t win, yukino_rect_t
 		if (!CGRectMakeWithDictionaryRepresentation(rect_dict, &rect))
 			break;
 
-		pr->x = rect.origin.x;
-		pr->y = rect.origin.y;
+		/* Have to adjust these coordinates */
+		pr->x = rect.origin.x - desktop.x;
+		pr->y = rect.origin.y - desktop.y;
 		pr->w = rect.size.width;
 		pr->h = rect.size.height;
 
@@ -296,7 +333,7 @@ static yukino_result_t quartz_fix_window_size(yukino_window_t win, yukino_rect_t
 	if (!CGRequestScreenCaptureAccess())
 		return YUKINO_RESULT_UNSUPPORTED;
 
-	img = CGWindowListCreateImage(CGRectNull, 0, win, kCGWindowImageNominalResolution | kCGWindowImageBoundsIgnoreFraming);
+	img = CGWindowListCreateImage(CGRectNull, 0, win, kCGWindowImageBestResolution | kCGWindowImageBoundsIgnoreFraming);
 	if (!img)
 		return YUKINO_RESULT_UNSUPPORTED;
 
@@ -387,7 +424,7 @@ static yukino_result_t yukino_quartz_window_position(
 	if ((CGWindowID)win != win)
 		return YUKINO_RESULT_INVALID_PARAM;
 
-	if ((r = quartz_window_position(win, pr)) < 0)
+	if ((r = quartz_window_position(conn, win, pr)) < 0)
 		return r;
 
 #ifdef QUARTZ_BROKEN_ALPHA_HANDLING
@@ -424,24 +461,32 @@ static yukino_result_t yukino_quartz_screenshot(yukino_connection_t *conn,
 	uint8_t bpc;
 	size_t stride;
 	yukino_screenshot_t *s;
+	yukino_rect_t desktop;
 
 	if (!CGRequestScreenCaptureAccess())
 		return YUKINO_RESULT_UNSUPPORTED;
 
-	if ((r = yukino_screenshot_fix_resolution(conn, &w, &h)) < 0)
+	if ((r = quartz_desktop_rect(conn, &desktop)) < 0)
 		return r;
+
+	if (w == YUKINO_SCREENSHOT_DESKTOP_RESOLUTION) w = desktop.w;
+	if (h == YUKINO_SCREENSHOT_DESKTOP_RESOLUTION) h = desktop.h;
 
 	s = malloc(sizeof(*s));
 	if (!s)
-		return r;
+		return YUKINO_RESULT_OUT_OF_MEMORY;
 
-	bounds.origin.x = x;
-	bounds.origin.y = y;
+	/* adjust the x coordinate */
+	bounds.origin.x = (int32_t)x + desktop.x;
+	bounds.origin.y = (int32_t)y + desktop.y;
 	bounds.size.width = w;
 	bounds.size.height = h;
 
-	/* FIXME test on hi-dpi */
-	img = CGWindowListCreateImage(bounds, kCGWindowListOptionAll, kCGNullWindowID, kCGWindowImageNominalResolution);
+	/* Eh, okay. */
+	if (!conn->conn_data.CGWindowListCreateImagePtr)
+		return YUKINO_RESULT_UNSUPPORTED;
+
+	img = conn->conn_data.CGWindowListCreateImagePtr(bounds, kCGWindowListOptionAll, kCGNullWindowID, kCGWindowImageBestResolution);
 	if (!img) {
 		free(s);
 		return YUKINO_RESULT_UNSUPPORTED;
@@ -506,6 +551,13 @@ yukino_result_t yukino_quartz_connect(yukino_connection_t **pconn)
 	conn = malloc(sizeof(*conn));
 	if (!conn)
 		return YUKINO_RESULT_OUT_OF_MEMORY;
+
+	conn->conn_data.coregraphics = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+	if (conn->conn_data.coregraphics) {
+		conn->conn_data.CGWindowListCreateImagePtr = (CGWindowListCreateImageSpec)dlsym(conn->conn_data.coregraphics, "CGWindowListCreateImage");
+	} else {
+		conn->conn_data.CGWindowListCreateImagePtr = NULL;
+	}
 
 	/* Fill the vtable */
 	conn->disconnect = yukino_quartz_disconnect;

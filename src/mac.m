@@ -35,5 +35,25 @@ void mac_set_window_always_on_top(SDL_Window *win)
 	if (!nswin)
 		return;
 
-	[nswin setLevel:NSStatusWindowLevel];
+	/* I don't know if this actually does anything but I guess it won't hurt */
+	[nswin setCollectionBehavior:NSWindowCollectionBehaviorCanJoinAllSpaces];
+
+	/* This literally puts it above *everything else*, which is what we want */
+	[nswin setLevel:NSScreenSaverWindowLevel];
+}
+
+int mac_copy_png(const void *ptr, size_t len)
+{
+	NSData *data;
+	NSPasteboard *pb;
+
+	data = [NSData dataWithBytes: ptr length: len];
+	if (!data)
+		return -1;
+
+	pb = [NSPasteboard generalPasteboard];
+	[pb clearContents];
+	[pb setData:data forType:NSPasteboardTypePNG];
+
+	return 0;
 }

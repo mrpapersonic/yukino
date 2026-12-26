@@ -45,10 +45,11 @@ include(CheckLanguage)
 check_language(OBJC)
 
 find_library(FOUNDATION NAMES Foundation)
+find_library(APPKIT NAMES AppKit)
 
-if(CMAKE_OBJC_COMPILER AND FOUNDATION)
+if(CMAKE_OBJC_COMPILER AND FOUNDATION AND APPKIT)
 	enable_language(OBJC)
-	list(APPEND LIBRARIES "${FOUNDATION}")
+	list(APPEND LIBRARIES "${FOUNDATION}" "${APPKIT}")
 	list(APPEND SRC_FILES src/mac.m)
 	list(APPEND DEFINES "-DYUKINO_FOUNDATION=1")
 endif()
